@@ -7,8 +7,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.URISyntaxException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -62,10 +66,127 @@ public class AppConfig {
         }
         try (InputStream stream = is) {
             AppConfig fileConfig = mapper.readValue(stream, AppConfig.class);
+            Path externalProps = findExternalPropertiesFile();
+            if (externalProps != null) {
+                fileConfig = mergeExternalProperties(fileConfig, loadProperties(externalProps));
+            }
             return resolveWithPortProbe(fileConfig, System.getenv(), AppConfig::isTcpPortOpen);
         } catch (IOException e) {
             throw new RuntimeException("Failed to load app.json", e);
         }
+    }
+
+    /**
+     * Locates an optional external {@code config/skyroyal.local.properties} file.
+     * Checks in order:
+     * 1. {@code -Dskyroyal.config=<path>}
+     * 2. Next to the jpackage launcher executable ({@code jpackage.app-path})
+     * 3. One level above the application jar directory ({@code <bundle>/app/*.jar -> <bundle>/config/...})
+     * 4. Relative to the current working directory ({@code config/skyroyal.local.properties})
+     */
+    static Path findExternalPropertiesFile() {
+        String explicit = System.getProperty("skyroyal.config");
+        if (explicit != null && !explicit.isBlank()) {
+            Path p = Path.of(explicit.trim());
+            if (Files.isRegularFile(p)) {
+                return p;
+            }
+        }
+        String jpackageAppPath = System.getProperty("jpackage.app-path");
+        if (jpackageAppPath != null && !jpackageAppPath.isBlank()) {
+            Path exeDir = Path.of(jpackageAppPath).toAbsolutePath().getParent();
+            if (exeDir != null) {
+                Path candidate = exeDir.resolve("config").resolve("skyroyal.local.properties");
+                if (Files.isRegularFile(candidate)) {
+                    return candidate;
+                }
+            }
+        }
+        try {
+            var codeSource = AppConfig.class.getProtectionDomain().getCodeSource();
+            if (codeSource != null && codeSource.getLocation() != null) {
+                Path jarPath = Path.of(codeSource.getLocation().toURI()).toAbsolutePath();
+                Path jarDir = Files.isDirectory(jarPath) ? jarPath : jarPath.getParent();
+                if (jarDir != null && jarDir.getParent() != null) {
+                    Path candidate = jarDir.getParent().resolve("config").resolve("skyroyal.local.properties");
+                    if (Files.isRegularFile(candidate)) {
+                        return candidate;
+                    }
+                }
+            }
+        } catch (URISyntaxException | SecurityException | IllegalArgumentException ignored) {
+        }
+        Path cwdCandidate = Path.of("config", "skyroyal.local.properties");
+        if (Files.isRegularFile(cwdCandidate)) {
+            return cwdCandidate;
+        }
+        return null;
+    }
+
+    private static Properties loadProperties(Path path) throws IOException {
+        Properties props = new Properties();
+        try (InputStream in = Files.newInputStream(path)) {
+            props.load(in);
+        }
+        return props;
+    }
+
+    /**
+     * Applies non-blank values from an external properties file over the classpath base config.
+     * Environment variables ({@code SKY_ROYAL_DB_*} / {@code LAUNCH_DB_*}) still take highest precedence.
+     */
+    public static AppConfig mergeExternalProperties(AppConfig base, Properties props) {
+        AppConfig merged = new AppConfig();
+        if (base != null) {
+            merged.setDbHost(base.getDbHost());
+            merged.setDbPort(base.getDbPort());
+            merged.setDbName(base.getDbName());
+            merged.setDbUsername(base.getDbUsername());
+            merged.setDbPassword(base.getDbPassword());
+            merged.setPoolSize(base.getPoolSize());
+            merged.setSmtpHost(base.getSmtpHost());
+            merged.setSmtpPort(base.getSmtpPort());
+            merged.setSmtpFromAddress(base.getSmtpFromAddress());
+            merged.setSmtpFromName(base.getSmtpFromName());
+            merged.setPublicBaseUrl(base.getPublicBaseUrl());
+        }
+        if (props == null || props.isEmpty()) {
+            return merged;
+        }
+        String host = props.getProperty("db.host");
+        if (host != null && !host.isBlank()) {
+            merged.setDbHost(host.trim());
+        }
+        Integer port = parseValidPort(props.getProperty("db.port"));
+        if (port != null) {
+            merged.setDbPort(port);
+        }
+        String name = props.getProperty("db.name");
+        if (name != null && !name.isBlank()) {
+            merged.setDbName(name.trim());
+        }
+        String user = props.getProperty("db.username");
+        if (user == null || user.isBlank()) {
+            user = props.getProperty("db.user");
+        }
+        if (user != null && !user.isBlank()) {
+            merged.setDbUsername(user.trim());
+        }
+        String pass = props.getProperty("db.password");
+        if (pass != null && !pass.isEmpty()) {
+            merged.setDbPassword(pass);
+        }
+        String poolRaw = props.getProperty("db.poolSize");
+        if (poolRaw != null && !poolRaw.isBlank()) {
+            try {
+                int pool = Integer.parseInt(poolRaw.trim());
+                if (pool > 0) {
+                    merged.setPoolSize(pool);
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return merged;
     }
 
     /**

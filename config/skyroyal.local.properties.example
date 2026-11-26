@@ -1,0 +1,10 @@
+# Sky Royal Desktop - Local Database Configuration
+# Copy this file to config\skyroyal.local.properties and replace CHANGE_ME
+# with the PostgreSQL password given by David.
+# Do NOT commit skyroyal.local.properties to Git.
+
+db.host=127.0.0.1
+db.port=5432
+db.name=flight_reservation
+db.username=postgres
+db.password=CHANGE_ME

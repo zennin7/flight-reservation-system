@@ -11,6 +11,12 @@ target/
 src/main/resources/com/group2/flightres/app.json
 **/app.json
 !**/app.json.example
+config/skyroyal.local.properties
+
+# Packaged desktop executable build outputs
+desktop/target/dist/
+dist/
+*.zip
 
 # Agent customizations
 .agents/

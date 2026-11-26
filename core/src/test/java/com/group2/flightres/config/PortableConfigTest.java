@@ -155,4 +155,37 @@ class PortableConfigTest {
         assertEquals(url1, url2, "Reloading persisted secret must produce identical signatures");
         assertTrue(url1.startsWith("http://localhost:8099/verify/ABC123?sig="));
     }
+
+    @Test
+    @DisplayName("External skyroyal.local.properties overrides classpath base config while env vars still win")
+    void externalPropertiesOverrideBaseConfigButYieldToEnv() {
+        AppConfig base = new AppConfig();
+        base.setDbHost("localhost");
+        base.setDbPort(5432);
+        base.setDbName("flight_reservation");
+        base.setDbUsername("postgres");
+        base.setDbPassword("CHANGE_ME");
+        base.setPoolSize(10);
+
+        java.util.Properties ext = new java.util.Properties();
+        ext.setProperty("db.host", "127.0.0.1");
+        ext.setProperty("db.port", "5433");
+        ext.setProperty("db.name", "sr_exe");
+        ext.setProperty("db.username", "postgres");
+        ext.setProperty("db.password", "local-test-token");
+
+        AppConfig merged = AppConfig.mergeExternalProperties(base, ext);
+        assertEquals("127.0.0.1", merged.getDbHost());
+        assertEquals(5433, merged.getDbPort());
+        assertEquals("sr_exe", merged.getDbName());
+        assertEquals("local-test-token", merged.getDbPassword());
+
+        AppConfig withEnv = AppConfig.resolve(merged, Map.of(
+                "SKY_ROYAL_DB_PORT", "5439",
+                "SKY_ROYAL_DB_NAME", "env_override_db"
+        ));
+        assertEquals(5439, withEnv.getDbPort());
+        assertEquals("env_override_db", withEnv.getDbName());
+        assertEquals("local-test-token", withEnv.getDbPassword());
+    }
 }
